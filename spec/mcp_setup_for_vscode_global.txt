@@ -36,7 +36,7 @@ VRM Agent Host と VOICEVOX を MCP ツールとして **VSCode のグローバ�
 グローバル設定では絶対パスが必要です。`vrmah_mcp_proxy.py` のフルパスを確認してください。
 
 例:
-- Windows: `D:/ai_agents/mcp/vrmah_mcp_proxy/vrmah_mcp_proxy.py`
+- Windows: `C:/path/to/vrmah_mcp_proxy/vrmah_mcp_proxy.py`
 - Linux/macOS: `/home/user/vrmah_mcp_proxy/vrmah_mcp_proxy.py`
 
 以降、このパスを `<mcp_server_path>` と表記します。
@@ -263,7 +263,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
 ```
 環境は Windows 11, VSCode + Claude Code
 vrmah_mcp_proxy/spec/mcp_setup_for_vscode_global.txt を参考に VRM Agent Host の MCP をグローバルに設定して。
-VRM Agent Host は 192.168.1.100:34560、VOICEVOX は localhost:50021 で動いています。
+VRM Agent Host は <ip-address-vrmah>:34560、VOICEVOX は localhost:50021 で動いています。
 ```
 
 ## 参考資料

@@ -1,5 +1,19 @@
 # VRM MCP Proxy - Change Notes
 
+## 2026-10-28: Claude Desktop と Claude Code の host_kind を分離
+
+- `_lifecycle._detect_host_kind()` が、Claude Desktop 本体（`WindowsApps\Claude_*` / `AnthropicClaude` / `Claude.app`）を親に持つインスタンスを `claude-desktop` と判定するように変更。Claude Code CLI（パスに `claude-code` を含む）配下は従来どおり `claude`
+- 背景: どちらも `host_kind=claude` で identity が一致していたため、Claude Code セッションの起動時に supersede（デフォルト有効）が Desktop chat / Cowork 側のインスタンスを停止し、Desktop で「実行を停止しました」になっていた
+- 設定変更は不要。Desktop 側は引き続き `--supersede-older 0` を指定する
+
+## 2026-06-12: lifecycle 制御の CLI オプション追加 (Claude Desktop / Cowork 対応)
+
+- `--supersede-older {0,1}` / `--parent-watch-sec SEC` を追加 (`VRMAH_SUPERSEDE_OLDER` / `VRMAH_PARENT_WATCH_SEC` を上書き。優先順位: CLI > env > デフォルト)
+- 背景: Claude Desktop は chat ウィンドウと Cowork セッションがそれぞれ別インスタンスを起動するのが正常動作。supersede 有効のままだと新インスタンスが旧を停止し、停止された接続側で "Server disconnected" が頻発していた
+- Claude Desktop の `claude_desktop_config.json` では `--supersede-older 0` を指定すること。Claude Code CLI / Codex / VSCode はデフォルトのまま (config 変更不要)
+- ゾンビ掃除は stdin EOF / parent watchdog で引き続き機能 (Claude は切断時に stdin を正しく閉じることを lifecycle_events.jsonl で確認済み)
+- README.md に「プロセスライフサイクル管理」セクションを追加
+
 ## 2026-06-06: MCP lifecycle 対策追加
 
 - `_lifecycle.py` を追加し、stdio MCP プロセスの lifecycle 管理を導入

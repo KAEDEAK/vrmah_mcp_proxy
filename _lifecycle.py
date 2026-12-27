@@ -92,6 +92,14 @@ _DEFAULT_EVENT_LOG_PATH = Path(__file__).with_name("lifecycle_events.jsonl")
 _CODEX_APP_SERVER = "codex-app-server"
 _CODEX_EXEC = "codex-exec"
 _CODEX_GENERIC = "codex"
+_CLAUDE_DESKTOP = "claude-desktop"
+# Install paths of the Claude Desktop (Electron) app itself, as opposed to the
+# Claude Code CLI it bundles under ``...\Claude\claude-code\<ver>\claude.exe``.
+_CLAUDE_DESKTOP_APP_MARKERS = (
+    "\\windowsapps\\claude_",
+    "\\anthropicclaude\\",
+    "/claude.app/contents/",
+)
 _event_log_lock = threading.Lock()
 _atexit_registered = False
 
@@ -378,6 +386,19 @@ def _classify_codex_parts(parts: List[str]) -> str:
     return _CODEX_GENERIC
 
 
+def _classify_claude_parts(parts: List[str]) -> str:
+    # Claude Desktop chat / Cowork spawn MCP servers directly from the Electron
+    # app, while Claude Code sessions run under the bundled claude-code CLI.
+    # Keep them apart so a Claude Code startup does not supersede the
+    # Desktop-owned instances that share the same script/config/base_url.
+    blob = " ".join(_normalize_cmd_part(part) for part in parts)
+    if "claude-code" in blob:
+        return "claude"
+    if any(marker in blob for marker in _CLAUDE_DESKTOP_APP_MARKERS):
+        return _CLAUDE_DESKTOP
+    return "claude"
+
+
 def _detect_host_kind(initial_ppid: int) -> str:
     if psutil is None:
         return "unknown"
@@ -396,7 +417,7 @@ def _detect_host_kind(initial_ppid: int) -> str:
                     return kind
                 saw_codex = True
             if "claude" in blob:
-                return "claude"
+                return _classify_claude_parts(parts)
             if "code.exe" in blob or "visual studio code" in blob or "vscode" in blob:
                 return "vscode"
             pid = proc.ppid()

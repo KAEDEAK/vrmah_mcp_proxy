@@ -94,7 +94,7 @@ getLoc / getRot のレスポンス例（抜粋）
 **可視化機能**（デバッグ・調整用）:
 - SpringBoneコライダー可視化: `&visibleCollider=true` - 赤い球体で反応範囲を表示
 - FacePokeメッシュ干渉可視化: `&visibleFacePoke=true` - 緑の球体で変形位置・強度を表示
-- 両方を表示: `&visible=true`（レガシー互換）または `&visibleCollider=true&visibleFacePoke=true`
+- 両方を表示: `&visibleCollider=true&visibleFacePoke=true`
 - 仕様（簡易）:
   - Top-level: `clicked`, `dragged`, `dragging`
   - parts: `standardName`, `modelName`, `clicked/clickCount/lastClickedAt/lastClickedAgoMs`, `dragged/dragCount/lastDraggedAt/lastDraggedAgoMs`, `feel`（空でない場合のみ）, `fatigue`（空でない場合のみ）
@@ -130,8 +130,8 @@ getLoc / getRot のレスポンス例（抜粋）
   - 可視化: `visibleCollider` で赤球（SpringBone範囲）、`visibleFacePoke` で緑球（メッシュ変形）を表示。
 
 主要パラメータ（任意）
-- **可視化**: `visibleCollider`, `visibleFacePoke`, `visible`（デバッグ・調整用）
-- **VRM1.0制御**: `vrm10PointerCollider=true|false`（FastSpringBone用コライダー、デフォルト: true）
+- **可視化**: `visibleCollider`, `visibleFacePoke`（デバッグ・調整用）
+- **VRM1.0制御**: `useVrm10PointerCollider=true|false`（FastSpringBone用コライダー、デフォルト: true）
   - true: クリック点に VRM10SpringBoneCollider を動的生成（局所的・直感的）
   - false: コライダー不使用、`localRadius/localForce` に基づく局所影響（風的）で反応
 - **Face Poke**: `facePokeImplementation=cpu|shader`, `facePokeRadius`, `facePokeForceGain`
@@ -143,6 +143,14 @@ getLoc / getRot のレスポンス例（抜粋）
   - `chest`: chest 部位のみ（chest, breast, body, torso を含むメッシュ）
   - `arms`: arms 部位のみ（arm, hand, glove を含むメッシュ）
   - `lower`: lower 部位のみ（leg, foot, skirt, hip を含むメッシュ）
+- **FacePoke weld（メッシュ割れ防止）**: 全部位共通のグローバル設定。`channel` / `op=set` の影響を受けない
+  - `pokeWeldEnable`: weld マップ有効化（true/false、デフォルト: true）。重複/未接合シーム頂点をグループ化し同一変位を適用（割れ防止）。false で従来の頂点単位変形（割れ再現・切り分け用）
+  - `pokeWeldDistance`: 近接未接合頂点のマージ距離（0.0～0.01m、デフォルト: 0.0008）。0 で完全一致頂点（1e-5m 以内）のみマージ
+  - `pokeWeldNormalDot`: 近接マージ時に要求する法線内積（-1.0～1.0、デフォルト: 0.4）。折返し層・両面シェルの誤マージを防ぐガード
+  - `pokeFrontFacingOnly`: 接触法線と逆向きの面（折返しの裏層・反対側）を変形対象から除外（true/false、デフォルト: true）
+  - `pokeFrontFacingDotMin`: 裏面判定しきい値 dot(面法線, 接触法線)（-1.0～1.0、デフォルト: 0.0）
+  - weld 系（`pokeWeldEnable`/`pokeWeldDistance`/`pokeWeldNormalDot`）変更時は全 FacePokeCPU インスタンスの weld マップを即時再構築（VRM ロード時にも自動構築）。範囲外の数値は clamp、不正値は 400
+  - 永続化: `op=save_facepoke_config` で facepoke.json のルート `weld` セクションに保存、`op=load_facepoke_config` で復元（`weld` セクションが無ければ現状維持）
 - **SpringBone 専用**（Face Poke には影響しない）:
   - `localRadius`: SpringBone の影響半径（デフォルト: 0.06）
   - `localForce`: SpringBone の力の強さ（デフォルト: 1.5）
@@ -183,6 +191,15 @@ getLoc / getRot のレスポンス例（抜粋）
 
 # lower のみ
 ?target=vrm&cmd=body_interaction&enable=true&useFacePoke=true&channel=lower
+
+# weld パラメータ調整（メッシュ割れ防止、デフォルトで有効）
+?target=vrm&cmd=body_interaction&enable=true&useFacePoke=true&pokeWeldEnable=true&pokeWeldDistance=0.0008&pokeWeldNormalDot=0.4
+
+# 裏面フィルタ無効化（従来のえぐり挙動）
+?target=vrm&cmd=body_interaction&enable=true&useFacePoke=true&pokeFrontFacingOnly=false
+
+# weld 無効化（従来の割れを再現・切り分け用）
+?target=vrm&cmd=body_interaction&enable=true&useFacePoke=true&pokeWeldEnable=false
 ```
 
 可視化の使用例:
@@ -239,11 +256,36 @@ image
 | status | 表示状態を取得 | `?target=image&cmd=status` |
 | size | サイズと単位を設定/取得 | `?target=image&cmd=size&w=80&h=60&unit=percent` |
 | show_image_display | 直近受信した画像をウィングに再表示 | `?target=image&cmd=show_image_display` |
+| show_file | `VRMAH_UserData/cache/media` の画像を名前指定で表示 (ファイル名のみ、パス不可。png/jpg/jpeg、応答は即時) | `?target=image&cmd=show_file&name=news_image.png` |
 | set_destination | 画像の反映先を切り替え | `?target=image&cmd=set_destination&where=image_display` |
 | reset_eyes | 目に適用したテクスチャを元に戻す | `?target=image&cmd=reset_eyes` |
 | reset_wing | ウィング表示を復元 (`clear&where=wing` のエイリアス) | `?target=image&cmd=reset_wing` |
 | reset_background | 背景を credits.png にリセット (`clear&where=background` のエイリアス) | `?target=image&cmd=reset_background` |
 | eyes_debug | 目テクスチャの診断情報を取得 | `?target=image&cmd=eyes_debug` |
+
+movie
+動画 (mp4/webm) のオーバーレイ再生と反映先の制御。`POST /movie`（base64 + CRLF×2 終端、image と同一ボディ仕様、上限 64MB）で受信し、wing / 背景 / 目 に再生します。
+
+| cmd | 概要 | 例 |
+| --- | --- | --- |
+| set | 有効化・autohide・サイズ・ループ・ミュート・音量を設定（パラメータなしで現在設定取得） | `?target=movie&cmd=set&loop=true&mute=false&volume=0.8` |
+| clear | 全送信先クリア + バッファ破棄。`where` 指定時は指定先のみ (バッファ維持) | `?target=movie&cmd=clear` / `?target=movie&cmd=clear&where=eyes` |
+| status | 再生状態を取得 (`is_playing` / `width` / `height` / `duration_sec` / `last_error` 等) | `?target=movie&cmd=status` |
+| show_movie_display | 直近受信した動画を再表示・再再生 | `?target=movie&cmd=show_movie_display` |
+| set_destination | 動画の反映先を切り替え (`movie_display`/`background`/`eyes`) | `?target=movie&cmd=set_destination&where=movie_display` |
+| play | 再生開始/再開 | `?target=movie&cmd=play` |
+| pause | 一時停止 | `?target=movie&cmd=pause` |
+| stop | 再生停止 + 表示復元 (バッファ維持) | `?target=movie&cmd=stop` |
+| play_file | `VRMAH_UserData/cache/media` のファイルを名前指定で再生 (ファイル名のみ、パス不可)。応答は POST /movie と同一の遅延レスポンス | `?target=movie&cmd=play_file&name=news_video.mp4` |
+| reset_eyes | 目の動画反映を元に戻す | `?target=movie&cmd=reset_eyes` |
+| reset_wing | ウィング表示を復元 | `?target=movie&cmd=reset_wing` |
+| reset_background | 背景の動画表示を消す（背景画像に戻る） | `?target=movie&cmd=reset_background` |
+
+注意:
+- `POST /movie` は遅延レスポンス: `200`=prepare 完了・再生開始済み (`width`/`height`/`duration_sec` 入り)、`202`=prepare 継続中 (結果は `cmd=status` で確認)、`422`=prepare 失敗 (コーデック非対応等、`reason`/`detail` 入り)。クライアントのタイムアウトは 20 秒以上を推奨。
+- デフォルトはループ再生・ミュート。`loop` / `mute` / `volume` は再生中でも即時反映されます。
+- 羽スロットは image と共有（後勝ち）。destination はサーバー側に保持されるステートです。
+- `set_destination&where=eyes` は image と同様に `parts_name` / `layer`（emission|base|normal|matcap|shade）を指定できます。
 
 world
 ワールド重力の設定と取得。
@@ -454,7 +496,6 @@ fk_generate_and_play パラメータ
   6. (任意) `fk enable=true` → `fk stop&reset=y` → `fk play&file=<idem>.vrm.json&loop=...&speed=...&blend=...`
 - config.json の `soma_to_vrm.host` (および `candidates`) 設定時のみツールが公開される
 - 返り値 (`structuredContent`): `{ok, job_id, idempotency_key, clip_name, clip_file, clip_bytes, frame_count, fps, auto_enable_fk, play_response}`
-- 詳細設計: `D:/dev/VRMAgentHost/dev/docs/soma_to_vrm_automation_plan1.md`
 
 bones パラメータのフィルタ動作
 - `"main"`: VRM Agent Host 側で主要18ボーンに絞り込み

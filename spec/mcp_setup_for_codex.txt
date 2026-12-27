@@ -35,12 +35,14 @@ Codex CLI から利用できるようにするための設定手順です。
   "version": 2.0,
   "vrmah": {
     "host": "http://<ip-address-vrmah>:34560",
-    "candidates": ["http://<ip-address-vrmah-candidate>:34560"]
+    "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
+    "always_success": false
   },
   "voice": {
     "type": "voicebox",
     "server": "http://<ip-address-voicevox>:50021",
     "candidates": ["http://<ip-address-voicevox-candidate>:50021", "http://<ip-address-vrmah>:50021"],
+    "always_success": false,
     "name": "櫻歌ミコ",
     "speaker_uuid": "0693554c-338e-4790-8982-b9c6d476dc69",
     "style_id": 43
@@ -52,9 +54,11 @@ Codex CLI から利用できるようにするための設定手順です。
 - `version`: 設定ファイルのバージョン（現在 `2.0`）
 - `vrmah.host`: VRM Agent Host のプライマリ URL
 - `vrmah.candidates`: フォールバック先の URL リスト（オプション）。プライマリに接続できない場合、リスト順に試行する。成功した候補はプライマリに昇格する
+- `vrmah.always_success`: `true` の場合、全候補への接続不能・タイムアウトをツール成功として返す
 - `voice.type`: 現在は `voicebox` のみ対応
 - `voice.server`: VOICEVOX サーバーのプライマリ URL
 - `voice.candidates`: VOICEVOX のフォールバック先 URL リスト（オプション）。動作は `vrmah.candidates` と同様
+- `voice.always_success`: `true` の場合、全候補への接続不能・タイムアウトをツール成功として返す
 - `voice.style_id`: デフォルトで使用するスピーカーID
 
 スピーカーIDは `voicevox_speakers` ツールで確認可能。

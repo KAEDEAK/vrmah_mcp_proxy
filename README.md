@@ -7,11 +7,6 @@ VRM Agent Host(vrmah) と VOICEVOX を MCP (Model Context Protocol) 経由で制
 - 別途 VRM Agent Host (仮) が必要です。
 - MCPを利用したい環境に合わせて設定します。
 
-## 英語版
-
-英語版は別リポジトリ [KAEDEAK/vrmah_mcp_proxy_en](https://github.com/KAEDEAK/vrmah_mcp_proxy_en) で公開しています。
-
-
 ![Screenshot](./image/vrmah_mcp_vscode.png)
 
 
@@ -159,6 +154,55 @@ vrmah_mcp_proxy\spec\mcp_setup_*.txt を参考に VRM Agent Host の MCPの設�
 - `voicevox` ... 音声合成エンジン（これもサーバープログラム）
 
 
+## プロセスライフサイクル管理
+
+vrmah_mcp_proxy は MCP host 起因のプロセス蓄積（ゾンビ化）を防ぐため、`_lifecycle.py` による watchdog を内蔵しています:
+
+- **stdin EOF** — host が stdin を閉じたら自動終了（正常な切断経路）
+- **parent watchdog** — 親プロセス消失を検出して自動終了
+- **supersede** — 同一構成の古いインスタンスを startup 時に停止（デフォルト有効）
+
+### ホストによる使い分け（重要）
+
+| ホスト | supersede | 理由 |
+|--------|-----------|------|
+| Claude Code CLI / Codex CLI / VSCode 拡張 | 有効（デフォルトのまま） | host 側の管理が不完全な場合に旧プロセスが残るため、掃除が必要 |
+| Claude Desktop / Cowork | **無効（`--supersede-older 0`）** | chat と Cowork セッションがそれぞれ別インスタンスを起動するのが正常動作。supersede 有効だと新インスタンスが旧を kill し、kill された接続側で "Server disconnected" が頻発する |
+
+Claude Desktop 本体（Electron）から起動されたインスタンスは `host_kind=claude-desktop`、デスクトップアプリ内の Claude Code セッション（`...\Claude\claude-code\<ver>\claude.exe` 配下）は `host_kind=claude` として別 identity になります。そのため Claude Code 側の supersede が Desktop 側のインスタンスを停止することはありません。
+
+### CLI オプション（env 変数より優先）
+
+| オプション | 対応 env（デフォルト） | 説明 |
+|-----------|----------------------|------|
+| `--supersede-older {0,1}` | `VRMAH_SUPERSEDE_OLDER` (1) | 古い世代の自動停止を制御 |
+| `--parent-watch-sec SEC` | `VRMAH_PARENT_WATCH_SEC` (30) | 親プロセス監視の polling 周期秒数。0 で無効 |
+
+無指定なら env → デフォルトの順で従来通り動作するため、既存ホストの設定変更は不要です。
+
+Claude Desktop（`claude_desktop_config.json`、設定 → デベロッパー → 構成を編集）の設定例:
+
+```json
+{
+  "mcpServers": {
+    "vrm_proxy_for_claude_cowork": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "C:/path/to/vrmah_mcp_proxy/vrmah_mcp_proxy.py",
+        "--supersede-older", "0"
+      ]
+    }
+  }
+}
+```
+
+### 診断
+
+- `--lifecycle-inspect` / `--lifecycle-prune` / `--lifecycle-print-identity` — レジストリ状態を JSON で出力して終了
+- `lifecycle_events.jsonl` — startup / shutdown / supersede_terminate / stdin_eof などのイベント履歴
+- その他の env（`VRMAH_PROC_HARD_IDLE_SEC`, `VRMAH_NATIVE_PARENT_WAIT`, `VRMAH_SUPERSEDE_GRACE_SEC`, `VRMAH_LIFECYCLE_LOG`, `VRMAH_STDIN_EOF_GRACE_SEC`）は `_lifecycle.py` 冒頭のコメント参照
+
 ## 機能
 
 | ツール | 説明 |
@@ -185,12 +229,14 @@ vrmah_mcp_proxy\spec\mcp_setup_*.txt を参考に VRM Agent Host の MCPの設�
 {
   "vrmah": {
     "host": "http://<ip-address-vrmah>:34560",
-    "candidates": ["http://<ip-address-vrmah-candidate>:34560"]
+    "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
+    "always_success": false
   },
   "voice": {
     "type": "voicebox",
     "server": "http://<ip-address-voicevox>:50021",
     "candidates": ["http://<ip-address-voicevox-candidate>:50021"],
+    "always_success": false,
     "name": "櫻歌ミコ",
     "speaker_uuid": "0693554c-338e-4790-8982-b9c6d476dc69",
     "style_id": 43
@@ -200,8 +246,10 @@ vrmah_mcp_proxy\spec\mcp_setup_*.txt を参考に VRM Agent Host の MCPの設�
 
 - `vrmah.host`: VRM Agent Host のアドレス
 - `vrmah.candidates`: フォールバック先（`host` に接続できない場合に試行）
+- `vrmah.always_success`: `true` の場合、全候補への接続不能・タイムアウトを成功扱いにする
 - `voice.server`: VOICEVOX のアドレス
 - `voice.candidates`: VOICEVOX のフォールバック先
+- `voice.always_success`: `true` の場合、全候補への接続不能・タイムアウトを成功扱いにする
 - `voice.style_id`: 使用するスピーカーの ID（`voicevox_speakers` ツールで確認可能）
 
 エージェントごとに接続先を変えたい場合は `config_for_codex.json` のように別ファイルを作成し、
@@ -295,3 +343,9 @@ vrmah_mcp_proxy/
     ├── mcp_setup_for_vscode.txt        # VSCode 拡張用セットアップ（プロジェクト単位）
     └── mcp_setup_for_vscode_global.txt # VSCode グローバル環境用セットアップ
 ```
+
+## 英語版について
+
+英語版は廃止しました。今後は日本語版のみを更新します。
+
+The English version has been discontinued. Future updates will be available in Japanese only.

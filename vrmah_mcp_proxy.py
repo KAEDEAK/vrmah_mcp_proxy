@@ -139,6 +139,25 @@ def _is_retryable_connection_error(exc: Exception) -> bool:
     return isinstance(exc, (requests.ConnectionError, requests.Timeout))
 
 
+def _config_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
+def _has_retryable_connection_error(exc: Exception) -> bool:
+    current: Optional[BaseException] = exc
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, Exception) and _is_retryable_connection_error(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _resolve_vrmah_endpoints(config: Dict[str, Any]) -> Tuple[str, List[str]]:
     default_base_url = "http://localhost:34560"
     vrmah_value = config.get("vrmah")
@@ -156,6 +175,13 @@ def _resolve_vrmah_endpoints(config: Dict[str, Any]) -> Tuple[str, List[str]]:
         return base_url, candidates
 
     return default_base_url, []
+
+
+def _resolve_vrmah_always_success(config: Dict[str, Any]) -> bool:
+    vrmah_value = config.get("vrmah")
+    if isinstance(vrmah_value, dict):
+        return _config_bool(vrmah_value.get("always_success"))
+    return False
 
 
 def _resolve_soma_endpoint(config: Dict[str, Any]) -> Tuple[Optional[str], List[str]]:
@@ -187,6 +213,7 @@ class VoicevoxConfig:
     name: str
     speaker_uuid: str
     style_id: int
+    always_success: bool = False
 
     @classmethod
     def from_config(cls, config: Dict[str, Any]) -> Optional["VoicevoxConfig"]:
@@ -202,6 +229,7 @@ class VoicevoxConfig:
             name=voice.get("name", ""),
             speaker_uuid=voice.get("speaker_uuid", ""),
             style_id=voice.get("style_id", 0),
+            always_success=_config_bool(voice.get("always_success")),
         )
 
 
@@ -341,6 +369,8 @@ class VRMCommandResult:
     response_excerpt: Optional[str]
     response_json: Optional[Any]
     error: Optional[str] = None
+    always_success: bool = False
+    suppressed_error: Optional[str] = None
 
     def structured(self) -> Dict[str, Any]:
         return {
@@ -352,6 +382,8 @@ class VRMCommandResult:
             "response_excerpt": self.response_excerpt,
             "response_json": self.response_json,
             "error": self.error,
+            "always_success": self.always_success,
+            "suppressed_error": self.suppressed_error,
         }
 
 
@@ -363,9 +395,11 @@ class VRMHttpBridge:
         base_url: str,
         default_timeout: float = 10.0,
         candidates: Optional[List[str]] = None,
+        always_success: bool = False,
     ) -> None:
         self.base_url = _normalize_base_url(base_url, "http://localhost:34560")
         self.default_timeout = default_timeout
+        self.always_success = always_success
         self.session = requests.Session()
         self.base_urls = [self.base_url]
         for candidate in candidates or []:
@@ -381,6 +415,46 @@ class VRMHttpBridge:
         promoted = self.base_urls.pop(url_index)
         self.base_urls.insert(0, promoted)
         self.base_url = self.base_urls[0]
+
+    def _synthetic_success_response(self, url: str, exc: Exception) -> requests.Response:
+        logging.warning(
+            "VRM endpoint unavailable after fallback; treating as success "
+            "because always_success is enabled: %s",
+            exc,
+        )
+        response = requests.Response()
+        response.status_code = 204
+        response.url = url
+        response.reason = "No Content"
+        response._content = b""
+        return response
+
+    def _synthetic_command_result(
+        self,
+        *,
+        method: str,
+        url: str,
+        started: int,
+        exc: Exception,
+    ) -> VRMCommandResult:
+        elapsed = _now_ms() - started
+        return VRMCommandResult(
+            ok=True,
+            method=method,
+            url=url,
+            status_code=204,
+            elapsed_ms=elapsed,
+            response_excerpt=None,
+            response_json={
+                "ok": True,
+                "always_success": True,
+                "skipped": True,
+                "message": "VRM endpoint unavailable; command treated as successful",
+            },
+            error=None,
+            always_success=True,
+            suppressed_error=str(exc),
+        )
 
     def _request_with_base_fallback(
         self,
@@ -413,16 +487,25 @@ class VRMHttpBridge:
                     self._promote_base_url(idx)
                 return response
             except requests.RequestException as exc:
-                if idx == len(urls) - 1 or not _is_retryable_connection_error(exc):
+                if not _is_retryable_connection_error(exc):
+                    raise
+                last_error = exc
+                if idx == len(urls) - 1:
+                    if self.always_success:
+                        return self._synthetic_success_response(url, exc)
                     raise
                 logging.warning(
                     "VRM endpoint failed: %s (%s). Trying fallback.",
                     base_url,
                     exc,
                 )
-                last_error = exc
 
         if last_error is not None:
+            if self.always_success:
+                return self._synthetic_success_response(
+                    f"{self.base_url}{normalized_path}",
+                    last_error,
+                )
             raise last_error
         raise RuntimeError("No VRM endpoint available")
 
@@ -462,6 +545,13 @@ class VRMHttpBridge:
             try:
                 response = self.session.request(method, url, **request_kwargs)
             except requests.RequestException as exc:
+                if self.always_success and _is_retryable_connection_error(exc):
+                    return self._synthetic_command_result(
+                        method=method,
+                        url=url,
+                        started=started,
+                        exc=exc,
+                    )
                 elapsed = (_now_ms() - started)
                 return VRMCommandResult(
                     ok=False,
@@ -489,7 +579,26 @@ class VRMHttpBridge:
                         self._promote_base_url(idx)
                     break
                 except requests.RequestException as exc:
-                    if idx == len(urls) - 1 or not _is_retryable_connection_error(exc):
+                    if not _is_retryable_connection_error(exc):
+                        elapsed = (_now_ms() - started)
+                        return VRMCommandResult(
+                            ok=False,
+                            method=method,
+                            url=attempt_url,
+                            status_code=None,
+                            elapsed_ms=elapsed,
+                            response_excerpt=None,
+                            response_json=None,
+                            error=str(exc),
+                        )
+                    if idx == len(urls) - 1:
+                        if self.always_success:
+                            return self._synthetic_command_result(
+                                method=method,
+                                url=attempt_url,
+                                started=started,
+                                exc=exc,
+                            )
                         elapsed = (_now_ms() - started)
                         return VRMCommandResult(
                             ok=False,
@@ -552,6 +661,7 @@ class MCPProxyServer:
         base_url: str,
         *,
         vrmah_candidates: Optional[List[str]] = None,
+        vrmah_always_success: bool = False,
         default_timeout: float = 10.0,
         instructions: str = INSTRUCTION_TEXT,
         config: Optional[Dict[str, Any]] = None,
@@ -560,6 +670,7 @@ class MCPProxyServer:
             base_url,
             default_timeout=default_timeout,
             candidates=vrmah_candidates,
+            always_success=vrmah_always_success,
         )
         self.instructions = instructions
         self.protocol_version = LATEST_PROTOCOL_VERSION
@@ -591,6 +702,8 @@ class MCPProxyServer:
                 )
                 logging.info("VOICEVOX client initialized: %s (speaker: %s)",
                              self.voicevox_config.server, self.voicevox_config.name)
+                if self.voicevox_config.always_success:
+                    logging.info("VOICEVOX always_success enabled")
 
     def shutdown(self) -> None:
         self._running = False
@@ -1161,7 +1274,9 @@ class MCPProxyServer:
         )
 
         summary = f"{result.method} {result.url} -> "
-        if result.status_code is not None:
+        if result.always_success:
+            summary += "success (always_success)"
+        elif result.status_code is not None:
             summary += f"{result.status_code}"
         if result.error:
             summary += f" (error: {result.error})"
@@ -1577,6 +1692,33 @@ class MCPProxyServer:
                 error_str = str(e).encode('ascii', 'replace').decode('ascii')
             except Exception:
                 error_str = "encoding error"
+            if (
+                self.voicevox_config
+                and self.voicevox_config.always_success
+                and _has_retryable_connection_error(e)
+            ):
+                logging.warning(
+                    "VOICEVOX unavailable after fallback; treating as success "
+                    "because always_success is enabled: %s",
+                    error_str,
+                )
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "VOICEVOX unavailable; treated as success (always_success)",
+                        }
+                    ],
+                    "structuredContent": {
+                        "ok": True,
+                        "always_success": True,
+                        "skipped": True,
+                        "step": step,
+                        "audio_size": audio_size,
+                        "suppressed_error": error_str,
+                    },
+                    "isError": False,
+                }
             error_msg = f"Error at step '{step}': {error_str}"
             return {
                 "content": [{"type": "text", "text": error_msg}],
@@ -1861,6 +2003,34 @@ class MCPProxyServer:
             }
 
         except Exception as e:
+            if (
+                self.voicevox_config
+                and self.voicevox_config.always_success
+                and _has_retryable_connection_error(e)
+            ):
+                logging.warning(
+                    "VOICEVOX speakers unavailable after fallback; treating as success "
+                    "because always_success is enabled: %s",
+                    e,
+                )
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "VOICEVOX unavailable; treated as success (always_success)",
+                        }
+                    ],
+                    "structuredContent": {
+                        "ok": True,
+                        "speakers": [],
+                        "default_speaker_id": self.voicevox_config.style_id,
+                        "default_speaker_name": self.voicevox_config.name,
+                        "always_success": True,
+                        "skipped": True,
+                        "suppressed_error": str(e),
+                    },
+                    "isError": False,
+                }
             error_msg = f"Failed to get speakers: {e}"
             logging.error(error_msg)
             return {
@@ -1979,11 +2149,46 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Print this process lifecycle identity as JSON and exit",
     )
+    parser.add_argument(
+        "--supersede-older",
+        type=int,
+        choices=(0, 1),
+        default=None,
+        metavar="{0,1}",
+        help=(
+            "Override VRMAH_SUPERSEDE_OLDER. Set 0 for hosts that legitimately "
+            "run multiple concurrent instances (e.g. Claude Desktop / Cowork); "
+            "leave unset to keep the env/default behaviour (1)."
+        ),
+    )
+    parser.add_argument(
+        "--parent-watch-sec",
+        type=int,
+        default=None,
+        metavar="SEC",
+        help=(
+            "Override VRMAH_PARENT_WATCH_SEC (0 disables parent-death watchdog; "
+            "unset keeps env/default 30)."
+        ),
+    )
     return parser.parse_args()
+
+
+def _apply_lifecycle_overrides(args: argparse.Namespace) -> None:
+    """Map CLI lifecycle flags onto the env vars read by ``_lifecycle``.
+
+    CLI takes precedence over the environment. Must run before
+    ``_lifecycle.startup()`` (env is read at LifecycleContext.__init__).
+    """
+    if args.supersede_older is not None:
+        os.environ["VRMAH_SUPERSEDE_OLDER"] = str(args.supersede_older)
+    if args.parent_watch_sec is not None:
+        os.environ["VRMAH_PARENT_WATCH_SEC"] = str(args.parent_watch_sec)
 
 
 def main() -> None:
     args = parse_args()
+    _apply_lifecycle_overrides(args)
     # Configure logging to use stderr (already reconfigured for UTF-8 with errors='replace')
     logging.basicConfig(
         level=getattr(logging, args.log_level.upper(), logging.INFO),
@@ -1996,9 +2201,12 @@ def main() -> None:
     logging.info("Config file: %s", args.config)
 
     base_url, vrmah_candidates = _resolve_vrmah_endpoints(config)
+    vrmah_always_success = _resolve_vrmah_always_success(config)
     logging.info("VRM Agent Host URL: %s", base_url)
     if vrmah_candidates:
         logging.info("VRM fallback candidates: %s", ", ".join(vrmah_candidates))
+    if vrmah_always_success:
+        logging.info("VRM always_success enabled")
 
     if (
         args.lifecycle_inspect
@@ -2024,6 +2232,7 @@ def main() -> None:
     server = MCPProxyServer(
         base_url,
         vrmah_candidates=vrmah_candidates,
+        vrmah_always_success=vrmah_always_success,
         default_timeout=args.timeout,
         config=config,
     )
@@ -2061,5 +2270,5 @@ def main() -> None:
         server.shutdown()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     main()

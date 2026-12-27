@@ -170,6 +170,51 @@ channel: 0=WavePlayback, 1=ExternalAudio(WASAPI), 2=Microphone
 
 ---
 
+## 動画表示 (Movie Display)
+
+### 動画の送信（POST）
+```
+POST /movie
+Content-Type: text/plain
+(base64 エンコードした mp4/webm + \r\n\r\n 終端、上限 64MB)
+```
+応答: `200`=再生開始済み / `202`=準備継続中（status で確認）/ `422`=再生不可（コーデック非対応等）。
+クライアントのタイムアウトは 20 秒以上を推奨。
+
+### 反映先の切替（羽 / 背景 / 目）
+```
+?target=movie&cmd=set_destination&where=movie_display
+?target=movie&cmd=set_destination&where=background
+?target=movie&cmd=set_destination&where=eyes&layer=emission
+```
+
+### 再生制御・設定
+```
+?target=movie&cmd=play
+?target=movie&cmd=pause
+?target=movie&cmd=stop
+?target=movie&cmd=set&loop=true&mute=false&volume=0.8
+?target=movie&cmd=status
+```
+デフォルトはループ再生・ミュート。`loop`/`mute`/`volume` は再生中でも即時反映。
+
+### ローカル media cache のファイル名指定再生/表示
+```
+?target=movie&cmd=play_file&name=news_video.mp4
+?target=image&cmd=show_file&name=news_image.png
+```
+解決先は VRMAH_UserData/cache/media 固定（ファイル名のみ。パス区切り・`..`・ドライブ文字は 400）。
+同一マシンなら base64 転送 (POST /movie, POST /image) を省略できる。
+movie の応答体系は POST /movie と同一（遅延レスポンス）。image は即時応答（png/jpg/jpeg）。
+
+### クリア（表示を元に戻す）
+```
+?target=movie&cmd=clear
+?target=movie&cmd=clear&where=wing|background|eyes
+```
+
+---
+
 ## サーバー・ウィンドウ
 
 ### サーバー状態
@@ -266,12 +311,14 @@ voicevox_speakers ツールを使用
   "version": 2.0,
   "vrmah": {
     "host": "http://<ip-address-vrmah>:34560",
-    "candidates": ["http://<ip-address-vrmah-candidate>:34560"]
+    "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
+    "always_success": false
   },
   "voice": {
     "type": "voicebox",
     "server": "http://<ip-address-voicevox>:50021",
     "candidates": ["http://<ip-address-voicevox-candidate>:50021", "http://<ip-address-vrmah>:50021"],
+    "always_success": false,
     "name": "櫻歌ミコ",
     "speaker_uuid": "...",
     "style_id": 43

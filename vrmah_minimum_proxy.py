@@ -115,6 +115,25 @@ def _normalize_url_candidates(values: Any, primary_url: str) -> List[str]:
 def _is_retryable(exc: Exception) -> bool:
     return isinstance(exc, (requests.ConnectionError, requests.Timeout))
 
+
+def _config_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
+def _has_retryable(exc: Exception) -> bool:
+    current: Optional[BaseException] = exc
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, Exception) and _is_retryable(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -139,8 +158,14 @@ def _load_config(config_file: str = "config.json") -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 class VrmahClient:
-    def __init__(self, base_url: str, candidates: Optional[List[str]] = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        candidates: Optional[List[str]] = None,
+        always_success: bool = False,
+    ) -> None:
         self.base_url = base_url
+        self.always_success = always_success
         self.base_urls = [base_url]
         for c in candidates or []:
             if c not in self.base_urls:
@@ -153,12 +178,25 @@ class VrmahClient:
         self.base_urls.insert(0, promoted)
         self.base_url = self.base_urls[0]
 
+    def _synthetic_success_response(self, url: str, exc: Exception) -> requests.Response:
+        print(
+            f"VRMAH unavailable; always_success treated as success: {exc}",
+            file=sys.stderr,
+        )
+        response = requests.Response()
+        response.status_code = 204
+        response.url = url
+        response.reason = "No Content"
+        response._content = b""
+        return response
+
     def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         normalized = path if path.startswith("/") else f"/{path}"
         last_exc: Optional[Exception] = None
         for idx, base in enumerate(list(self.base_urls)):
+            url = f"{base}{normalized}"
             try:
-                r = requests.request(method, f"{base}{normalized}", **kwargs)
+                r = requests.request(method, url, **kwargs)
                 r.raise_for_status()
                 if idx > 0:
                     self._promote(idx)
@@ -166,9 +204,18 @@ class VrmahClient:
             except requests.HTTPError:
                 raise
             except requests.RequestException as exc:
-                if idx == len(self.base_urls) - 1 or not _is_retryable(exc):
+                if not _is_retryable(exc):
                     raise
                 last_exc = exc
+                if idx == len(self.base_urls) - 1:
+                    if self.always_success:
+                        return self._synthetic_success_response(url, exc)
+                    raise
+        if last_exc and self.always_success:
+            return self._synthetic_success_response(
+                f"{self.base_url}{normalized}",
+                last_exc,
+            )
         raise last_exc or RuntimeError("No VRMAH endpoint available")
 
     def vrm_get(self, params: Dict[str, str]) -> str:
@@ -198,7 +245,8 @@ class VrmahClient:
                 vrmah.get("host") or vrmah.get("server"), default_url
             )
             candidates = _normalize_url_candidates(vrmah.get("candidates"), base_url)
-            return cls(base_url, candidates)
+            always_success = _config_bool(vrmah.get("always_success"))
+            return cls(base_url, candidates, always_success)
         return cls(default_url)
 
 # ---------------------------------------------------------------------------
@@ -212,6 +260,7 @@ class VoicevoxConfig:
     name: str
     speaker_uuid: str
     style_id: int
+    always_success: bool = False
 
     @classmethod
     def from_config(cls, config: Dict[str, Any]) -> Optional["VoicevoxConfig"]:
@@ -226,6 +275,7 @@ class VoicevoxConfig:
             name=voice.get("name", ""),
             speaker_uuid=voice.get("speaker_uuid", ""),
             style_id=voice.get("style_id", 0),
+            always_success=_config_bool(voice.get("always_success")),
         )
 
 
@@ -474,6 +524,7 @@ class MinimumMcpServer:
             if not self.voicevox:
                 result_text = "error: VOICEVOX not configured"
             else:
+                step = "synthesize"
                 try:
                     wav = self.voicevox.synthesize(
                         text         = args.get("text", ""),
@@ -481,10 +532,19 @@ class MinimumMcpServer:
                         speed_scale  = float(args.get("speed_scale", 1.0)),
                         volume_scale = float(args.get("volume_scale", 1.0)),
                     )
+                    step = "waveplay"
                     self.vrmah.waveplay(wav)
                     result_text = f"ok ({len(wav)} bytes)"
                 except Exception as exc:
-                    result_text = f"error: {exc}"
+                    if (
+                        step == "synthesize"
+                        and self.voicevox_cfg
+                        and self.voicevox_cfg.always_success
+                        and _has_retryable(exc)
+                    ):
+                        result_text = "ok (always_success; skipped)"
+                    else:
+                        result_text = f"error: {exc}"
 
         else:
             self._error(req_id, -32602, f"Unknown tool: {name}")

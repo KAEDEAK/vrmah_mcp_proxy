@@ -209,3 +209,9 @@ __marimo__/
 deploy_list.txt
 rebase.bat
 archives/
+
+# Runtime lifecycle registry
+instance_registry.json
+instance_registry.json.lock
+instance_registry.json.tmp.*
+lifecycle_events.jsonl
