@@ -17,6 +17,10 @@ VRM Agent Host - サーバー側の仕様
   例: `http://localhost:34560/?target=vrm&cmd=load&file=model.vrm`
 - 音声再生: `POST /waveplay/`（RIFF/WAVE mono 16bit 48kHz）にバイナリを送信すると即時再生します。
 
+**複数の PC への追加配信（`vrmah.fanout`）**
+
+VRM MCP Proxy 側の `config.json` で設定します。通常は、`vrmah.candidates` のうち送信に成功した URL が `target` と一致すると、そのルールの `cast` にも同じコマンドや WAV を送ります。VRM Agent Host に HTTP で直接送信する場合、追加配信は行われません。[複数の PC を使う設定例](README.md#fanout)
+
 設定の読み込み順（起動時）
 - ベース: `Assets/Resources/default_config.json`
 - マージ順: `config.json` → `lastWindowBounds.json` → `override_*.json`（昇順）→ `override.json`

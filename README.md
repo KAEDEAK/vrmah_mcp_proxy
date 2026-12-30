@@ -1,11 +1,12 @@
 # VRM MCP Proxy
 
-VRM Agent Host(vrmah) と VOICEVOX を MCP (Model Context Protocol) 経由で制御する統合プロキシサーバー。
-主に Claude Code CLI / VSCode 拡張 / Codex CLI のいずれの環境でも同一の `vrmah_mcp_proxy.py` で動作します。
+Claude Code、Codex、VS Code などの MCP クライアントから VRM Agent Host のアバターを操作し、VOICEVOX で合成した音声を再生できます。
 
-- 最初に config.json を自分の環境に適合させる必要があります。
-- 別途 VRM Agent Host (仮) が必要です。
-- MCPを利用したい環境に合わせて設定します。
+通常は指定した1台の PC に送信します。接続できないときは別の PC に切り替えます。`vrmah.fanout` を設定すると、切り替え先に応じて、ほかの PC にも同じコマンドや音声を送れます。
+
+[初めて使う方へ](for_human.md) · [セットアップ](#セットアップ) · [fanout（複数の PC を使う例）](#fanout) · [変更履歴](change_notes.md)
+
+**以前のバージョンから更新する場合**は、使用中の設定ファイルを保存し、通常版・軽量版ともに新しい `_vrmah_routing.py` を起動スクリプトと同じディレクトリに置いてください。配信機能を使わない場合もこのファイルが必要です。既存の設定はそのまま使えます。更新後は MCP サーバーを再起動してください。
 
 ![Screenshot](./image/vrmah_mcp_vscode.png)
 
@@ -212,6 +213,8 @@ Claude Desktop（`claude_desktop_config.json`、設定 → デベロッパー �
 | `voicevox_speak` | テキスト音声合成 + VRM Agent Host で再生 |
 | `voicevox_speakers` | 利用可能なスピーカー一覧取得 |
 
+通常版と軽量版のどちらでも、[フォールバック時の追加配信（`vrmah.fanout`）](#fanout)を設定できます。ツールを呼び出すのは1回だけです。
+
 ## 必要環境
 
 - Python 3.x (`python`, `python3`, `py` のいずれかが PATH に通っていること)
@@ -223,37 +226,88 @@ Claude Desktop（`claude_desktop_config.json`、設定 → デベロッパー �
 
 ### 1. config.json の設定
 
-`vrmah_mcp_proxy/config.json` を環境に合わせて編集:
+通常は `config.json`、起動時に `--config` を指定した場合はそのファイルを編集します。追加配信と音声の並列送信は、設定を省略すると無効です。
+
+**PC 1台で使う場合**は `vrmah.host` を設定し、`candidates` と `fanout` を空の配列にします。プロキシと同じ PC で VRM Agent Host を起動する場合の最小構成です。音声を使う場合は配布ファイルの `voice` も残し、`voice.server` を設定してください。
 
 ```json
 {
   "vrmah": {
-    "host": "http://<ip-address-vrmah>:34560",
-    "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
-    "always_success": false
-  },
-  "voice": {
-    "type": "voicebox",
-    "server": "http://<ip-address-voicevox>:50021",
-    "candidates": ["http://<ip-address-voicevox-candidate>:50021"],
-    "always_success": false,
-    "name": "櫻歌ミコ",
-    "speaker_uuid": "0693554c-338e-4790-8982-b9c6d476dc69",
-    "style_id": 43
+    "host": "http://localhost:34560",
+    "candidates": [],
+    "fanout": []
   }
 }
 ```
 
-- `vrmah.host`: VRM Agent Host のアドレス
-- `vrmah.candidates`: フォールバック先（`host` に接続できない場合に試行）
-- `vrmah.always_success`: `true` の場合、全候補への接続不能・タイムアウトを成功扱いにする
-- `voice.server`: VOICEVOX のアドレス
-- `voice.candidates`: VOICEVOX のフォールバック先
-- `voice.always_success`: `true` の場合、全候補への接続不能・タイムアウトを成功扱いにする
-- `voice.style_id`: 使用するスピーカーの ID（`voicevox_speakers` ツールで確認可能）
+<a id="fanout"></a>
 
-エージェントごとに接続先を変えたい場合は `config_for_codex.json` のように別ファイルを作成し、
-`--config` オプションで指定します（上記「エージェントごとに config を分ける場合」参照）。
+#### フォールバック成功時の追加配信（`vrmah.fanout`）
+
+`vrmah` 内の `candidates` の下に、任意で `fanout` を追加できます。`candidates` には順に試す候補を、`fanout` には候補ごとの追加配信ルールを指定します。通常は、送信に成功した候補の URL が `target` と一致すると、そのルールの `cast` にも送信します。
+
+##### 複数の PC を使う例
+
+PC A を通常の送信先にし、PC A に接続できないときは PC B、PC C の順に試します。ここでは **PC B が受け付けたときだけ、PC C にも送る** ように設定します。
+
+次の例の `pc-a.example`、`pc-b.example`、`pc-c.example` は説明用のホスト名です。各 PC で VRM Agent Host を起動し、ホスト名とポート番号を実際の接続先に置き換えてください。既存の設定に追加する場合は、`vrmah` 内の項目だけを編集します。
+
+```json
+{
+  "vrmah": {
+    "host": "http://pc-a.example:34560",
+    "candidates": [
+      "http://pc-b.example:34560",
+      "http://pc-c.example:34560"
+    ],
+    "fanout": [
+      {
+        "target": "http://pc-b.example:34560",
+        "cast": ["http://pc-c.example:34560"]
+      }
+    ]
+  }
+}
+```
+
+| 初回の送信結果 | 受信する PC |
+|---|---|
+| PC A が受け付けた | A のみ |
+| PC A に接続できず、PC B が受け付けた | B と、追加送信に成功した場合は C |
+| PC A と PC B に接続できず、PC C が受け付けた | C のみ |
+
+PC C は `candidates` と `cast` の両方にあります。PC B が成功した時点で候補の試行は終わるので、PC C への追加送信は1回だけです。PC C への送信に失敗しても、PC B の結果は変わりません。
+
+##### 送信先の決まり方
+
+- `target` には `vrmah.candidates` にある URL を指定します。先頭に昇格した候補にも同じルールが効きます。ルールのない候補では追加配信しません。
+- `cast` に受信先の URL を並べます。追加先のルールは実行しません。自身と重複する URL は除外し、同じ `target` のルールが複数あれば先頭を使います。`cast` にだけ書いた端末はフォールバック候補になりません。
+- 通常は主送信で HTTP 2xx が返り、JSON に `succeeded: false` や `ok: false` がない場合に配信します。音声の並列送信だけは次節の手順で送ります。`always_success` による見かけ上の成功では送りません。次の候補を試すのは従来どおり接続エラーとタイムアウト時です。
+- 通常版と軽量版の VRM コマンドと音声再生が対象です。状態取得や設定変更も同じ宛先へ送るため、信頼できる端末を指定してください。`absolute_url` で指定した直接送信、VOICEVOX の合成処理、`soma_to_vrm` へのリクエストは対象外です。音声は一度だけ合成し、同じ WAV を配ります。
+- 端末ごとに並行して送信し、同じ端末内では順番を保ちます。主送信の結果は追加先の応答を待たずに返します。追加先は接続1秒・読み取り3秒でタイムアウトし、失敗時や端末ごとの上限（処理中を含む8件）に達した場合は警告を記録します。再送はしません。
+- `fanout` の別名として `broadband` も使用できます。両方ある場合は `fanout` が優先されます。追加配信を止めるには `"fanout": []` と指定するか、両方のキーを省略します。
+
+`voice.server` と `voice.candidates` は音声を合成する VOICEVOX の接続先です。再生する端末の URL は `vrmah` 側に設定してください。話者は `voice.style_id` で指定し、通常版の `voicevox_speakers` で ID を確認できます。
+
+`vrmah.always_success` と `voice.always_success` は、それぞれ再生先と合成先の全候補に接続できない場合に成功扱いで返す設定です。接続確認中は `false` を推奨します。
+
+#### 音声のずれを小さくする
+
+`vrmah.parallel_waveplay` を `true` にすると、通常版と軽量版の `voicevox_speak` で、主端末と追加先へ同じ WAV を並列に送ります。PC 単独の再生、追加先のない候補、アニメーションなどの通常コマンドには影響しません。省略時と `false` の場合は、主端末が再生要求を受け付けてから追加先に送ります。
+
+1. 追加先のある候補にだけ `GET /waveplay/` で再生状態を問い合わせます。接続できなければ次の候補を試します。この確認は接続最大1秒、応答最大3秒で、より短いタイムアウト設定も適用します。
+2. 確認に成功したら、その候補と追加先に `POST /waveplay/` を並列に送ります。上の例でこの設定を有効にすると、PC B の事前確認が成功した時点で PC B と PC C に同じ WAV を送ります。今回すでに試した候補は追加先から除きます。GET 未対応などで確認が拒否された場合は、主端末への POST 成功後に追加先へ送ります。
+3. 並列送信後は、主端末が拒否しても追加先では再生される場合があります。主端末の応答が途切れた場合は、二重再生を防ぐため別の候補に再送せず、エラーを返します。
+
+事前確認の往復時間がかかる代わりに、主端末の WAV 受信や再生処理が終わるまで他の端末を待たせずに済みます。各端末は受信後に再生するため、通信、端末内の待ち行列、スピーカー出力の差は残ります。
+
+#### 元の優先順に戻すタイミング
+
+`vrmah.fallback_ttl_sec` は成功した候補を先頭で使う秒数です。指定した時間を過ぎると、次の送信で `host` から元の順に試します。上の例では PC A を最初に試します。送信のたびに期限が延びることはありません。省略すると次の接続失敗まで選択した候補を優先します。
+
+`vrmah.connect_timeout_sec` は各 PC への接続待ちの上限秒数です。接続後の応答待ちには各コマンドのタイムアウトが使われます。両設定とも正の数で指定します。
+
+設定はプロキシの起動時に読み込みます。変更後は MCP サーバーを再起動してください。
 
 ### 2. 環境別セットアップ
 
@@ -279,7 +333,17 @@ VRM が読み込まれていない場合や、ユーザーから初期化を指�
 
 ### 4. 接続確認
 
-各環境でセッションを再起動後、上記4つのツールが利用可能になります。
+セッションを再起動後、通常版では `vrm_command` の `target=animation`、`cmd=getstatus` で音を出さずに確認できます。軽量版では `vrm_animation` を使います。VOICEVOX の設定が有効な場合はどちらも `voicevox_speak` を利用できます。
+
+複数の PC を使う例では、まず PC A だけが反応することを確認します。次に PC A の VRM Agent Host を停止して同じ操作を行い、PC B と PC C の動作を確認します。PC A の VRM Agent Host を再開した後は、`fallback_ttl_sec` の経過後にもう一度送信してください。期限を設定していない場合は MCP サーバーの再起動で最初の優先順に戻せます。
+
+### 実機を使わずにテストする
+
+リポジトリのルートで次のコマンドを実行します。通常版・軽量版を一時設定とローカルの模擬サーバーで動かし、送信先の選択、重複防止、音声の並列送信、PC への復帰を検証します。実機や VOICEVOX の起動は不要です。
+
+```shell
+python -B -m unittest -v test_vrmah_fanout
+```
 
 ## フレーミング対応
 
@@ -325,10 +389,17 @@ voicevox_speak + animation で発話しながらアニメーション
 
 ```
 vrmah_mcp_proxy/
-├── vrmah_mcp_proxy.py              # MCP サーバー本体
+├── vrmah_mcp_proxy.py         # 通常版
+├── vrmah_minimum_proxy.py     # 軽量版
+├── _vrmah_routing.py          # 両方に必須。送信先の選択と追加配信
+├── _lifecycle.py              # プロセスの終了と世代の管理
+├── test_vrmah_fanout.py       # 実機不要の配信テスト
 ├── config.json                # 接続設定（デフォルト）
 ├── config_for_codex.json      # Codex 用接続設定（--config で指定）
 ├── README.md                  # このファイル
+├── change_notes.md            # 変更履歴
+├── for_human.md               # 初めて使う方向けの手順
+├── minimum_instructions.md    # 軽量版ツールの使い方
 ├── instructions.md            # API クイックリファレンス
 ├── detailed_instructions.md   # API 詳細リファレンス
 ├── animation_ids.txt          # アニメーション ID 一覧

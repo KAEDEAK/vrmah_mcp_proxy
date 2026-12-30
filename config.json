@@ -4,7 +4,9 @@
     "host": "http://<ip-address-vrmah>:34560",
     "candidates": [
       "http://<ip-address-vrmah-candidate>:34560"
-    ]
+    ],
+    "fanout": [],
+    "parallel_waveplay": false
   },
   "soma_to_vrm": {
     "host": "http://<ip-address-vrmah>:9571",

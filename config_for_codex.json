@@ -7,6 +7,8 @@
       "http://<ip-address-vrmah-candidate>:34562",
       "http://<ip-address-vrmah-candidate>:34560"
     ],
+    "fanout": [],
+    "parallel_waveplay": false,
     "always_success": false
   },
   "voice": {

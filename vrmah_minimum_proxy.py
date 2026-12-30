@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from _vrmah_routing import VrmahRouter
+
 # Windows UTF-8 fix (must be early)
 if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="surrogateescape")
@@ -163,20 +165,18 @@ class VrmahClient:
         base_url: str,
         candidates: Optional[List[str]] = None,
         always_success: bool = False,
+        vrmah_config: Optional[Dict[str, Any]] = None,
     ) -> None:
-        self.base_url = base_url
         self.always_success = always_success
-        self.base_urls = [base_url]
-        for c in candidates or []:
-            if c not in self.base_urls:
-                self.base_urls.append(c)
+        self.router = VrmahRouter(base_url, candidates, vrmah_config)
 
-    def _promote(self, idx: int) -> None:
-        if idx <= 0 or idx >= len(self.base_urls):
-            return
-        promoted = self.base_urls.pop(idx)
-        self.base_urls.insert(0, promoted)
-        self.base_url = self.base_urls[0]
+    @property
+    def base_url(self) -> str:
+        return self.router.urls[0]
+
+    @property
+    def base_urls(self) -> List[str]:
+        return self.router.urls
 
     def _synthetic_success_response(self, url: str, exc: Exception) -> requests.Response:
         print(
@@ -193,13 +193,12 @@ class VrmahClient:
     def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         normalized = path if path.startswith("/") else f"/{path}"
         last_exc: Optional[Exception] = None
-        for idx, base in enumerate(list(self.base_urls)):
+        urls = self.base_urls
+        for idx, base in enumerate(urls):
             url = f"{base}{normalized}"
             try:
-                r = requests.request(method, url, **kwargs)
+                r = self.router.request(requests.request, base, method, normalized, kwargs)
                 r.raise_for_status()
-                if idx > 0:
-                    self._promote(idx)
                 return r
             except requests.HTTPError:
                 raise
@@ -207,7 +206,7 @@ class VrmahClient:
                 if not _is_retryable(exc):
                     raise
                 last_exc = exc
-                if idx == len(self.base_urls) - 1:
+                if idx == len(urls) - 1:
                     if self.always_success:
                         return self._synthetic_success_response(url, exc)
                     raise
@@ -246,7 +245,7 @@ class VrmahClient:
             )
             candidates = _normalize_url_candidates(vrmah.get("candidates"), base_url)
             always_success = _config_bool(vrmah.get("always_success"))
-            return cls(base_url, candidates, always_success)
+            return cls(base_url, candidates, always_success, vrmah_config=vrmah)
         return cls(default_url)
 
 # ---------------------------------------------------------------------------
@@ -639,6 +638,8 @@ def main() -> None:
     else:
         if _lifecycle is not None:
             _lifecycle.shutdown("normal")
+    finally:
+        vrmah.router.close()
 
 
 if __name__ == "__main__":

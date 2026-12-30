@@ -1,5 +1,27 @@
 # VRM MCP Proxy - Change Notes
 
+## 2026-12-29 GitHub 配布版の更新
+
+- 通常版と軽量版に共通の `_vrmah_routing.py` を追加しました。更新時は起動スクリプトと同じディレクトリに置いてください。既存の設定ファイルはそのまま使えます。
+- 配布版の `config.json` と `config_for_codex.json` では追加配信と音声の並列送信を無効にしています。PC が使えないときだけ他の端末でも再生するには、[README の設定例](README.md#fanout)を参照してください。
+- 配信の動作を実機なしで確認する `test_vrmah_fanout.py` を同梱しました。
+
+## 2026-12-28 音声の並列送信
+
+- 通常版と軽量版で `vrmah.parallel_waveplay` を追加しました。有効にすると、候補の事前確認に成功した時点で、その端末と追加先に同じ WAV を並列送信します。
+- 並列送信後に主端末の応答が失われたときは、二重再生を避けるため再送しません。通常版でも音声合成と再生要求のエラーを区別します。
+- 各 VRMAH 本体は変更していません。端末間の時計のずれを補正して再生開始時刻を指定する方式は次期バージョンの検討事項です。
+
+## 2026-12-28 フォールバック成功時の追加配信
+
+- 通常版・軽量版の両方で、成功した候補ごとに `vrmah.fanout` の `cast` へ VRM コマンドや合成済み音声を送れるようにしました。`broadband` も使用できます。
+- `fallback_ttl_sec` で元の優先順に戻すまでの秒数を、`connect_timeout_sec` で接続待ちの上限を設定できます。
+- 既存の環境を更新する際は、両スクリプトと共通の `_vrmah_routing.py` を同じディレクトリに置いてください。
+
+## 2026-12-27 英語版の廃止
+
+- 英語版を廃止し、GitHub の英語版リポジトリを非公開にしました。今後は日本語版のみを更新します。
+
 ## 2026-10-28: Claude Desktop と Claude Code の host_kind を分離
 
 - `_lifecycle._detect_host_kind()` が、Claude Desktop 本体（`WindowsApps\Claude_*` / `AnthropicClaude` / `Claude.app`）を親に持つインスタンスを `claude-desktop` と判定するように変更。Claude Code CLI（パスに `claude-code` を含む）配下は従来どおり `claude`

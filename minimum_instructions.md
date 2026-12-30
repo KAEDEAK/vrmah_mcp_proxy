@@ -1,5 +1,14 @@
 # VRM Avatar - Minimum Tool Reference
 
+軽量版は `vrmah_minimum_proxy.py` と `_vrmah_routing.py` を同じディレクトリに置いて起動します。音声を使う場合は `voice` も設定します。
+
+## 複数の端末に送る場合
+
+`vrm_animation` と `voicevox_speak` は通常版と同じ[配信設定](README.md#fanout)を使います。ツールを呼び出す側で端末ごとに同じ操作を繰り返す必要はありません。
+
+- PC で成功した場合は PC だけが受信します。`vrmah.fanout` に登録した候補が選ばれた場合は、そのルールの `cast` にも送信します。
+- `vrmah.parallel_waveplay` を有効にすると、候補の事前確認に成功した時点で WAV を並列に送ります。主端末の応答が失われても別の端末で再生済みの可能性があるため、自動で再送しません。
+
 ## Tools
 
 ### vrm_animation
@@ -75,7 +84,7 @@ voicevox_speak(text="やったね！", speed_scale=1.2)
 ## 使い方のヒント
 
 - 発話と同時にアニメーション → `voicevox_speak` と `vrm_animation` を続けて呼ぶ
-- 挨拶 → `vrm_animation(name="hello")` + `voicevox_speak(text="こんにちは")`
+- 挨拶 → `vrm_animation(name="greetings")` + `voicevox_speak(text="こんにちは")`
 - 作業完了 → `vrm_animation(name="energetic")` + `voicevox_speak(text="できたよ！")`
 - 困惑 → `vrm_animation(name="what")` + `voicevox_speak(text="うーん？")`
 - 怒り → `vrm_animation(name="angry")` + `voicevox_speak(text="もう！")`

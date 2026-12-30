@@ -305,13 +305,23 @@ voicevox_speak ツールを使用
 voicevox_speakers ツールを使用
 ```
 
-設定は `vrmah_mcp_proxy/config.json` で行います:
+## 複数の PC への追加配信（`vrmah.fanout`）
+
+プロキシの `config.json` または `--config` で指定したファイルに記述します。次は PC A に接続できず、PC B に切り替わったときに PC C にも送る例です。音声の並列送信も有効にしています。
+
 ```json
 {
   "version": 2.0,
   "vrmah": {
-    "host": "http://<ip-address-vrmah>:34560",
-    "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
+    "host": "http://pc-a.example:34560",
+    "candidates": ["http://pc-b.example:34560", "http://pc-c.example:34560"],
+    "fanout": [
+      {
+        "target": "http://pc-b.example:34560",
+        "cast": ["http://pc-c.example:34560"]
+      }
+    ],
+    "parallel_waveplay": true,
     "always_success": false
   },
   "voice": {
@@ -325,6 +335,12 @@ voicevox_speakers ツールを使用
   }
 }
 ```
+
+`vrmah.fanout` は任意です。`target` は `vrmah.candidates` にある URL、`cast` は追加先の URL の配列です。上の例では PC A で成功したら A のみ、PC C まで切り替わったら C のみに送ります。追加先のルールは実行せず、追加先の失敗は主送信に影響しません。
+
+`vrmah.parallel_waveplay` が `true` のときは `GET /waveplay/` の成功後、主端末と追加先へ WAV を並列送信します。省略時や GET 未対応時は主端末の POST が成功してから追加配信します。並列送信後に主端末の応答が失われても追加先で再生される可能性があるため、自動再送しません。
+
+`absolute_url` は指定先だけに送ります。`fallback_ttl_sec` を設定すると、その秒数が経過した後の送信で `host` から再試行します。設定の詳細は [README の fanout 設定例](README.md#fanout)を参照してください。
 
 ---
 
@@ -404,11 +420,13 @@ VRM Agent Host API を組み合わせた高レベル操作。MCP ツールとし
 - poll 中の 4xx/500 は確定失敗として即中断 (5xx は破棄、4xx は status を返す)
 - 結果クリップを `GET /jobs/<id>/file` で取得し、`upload_clip` で VRM Agent Host へアップロード後、`fk enable` (任意) → `fk stop&reset=y` → `fk play` を発行
 
-設定: `config.json` に以下を追加:
+使用中の設定ファイルで、`vrmah` と同じ階層に `soma_to_vrm` を追加します。
 ```json
-"soma_to_vrm": {
-  "host": "http://<ip-address-vrmah>:9571",
-  "candidates": ["http://localhost:9571"]
+{
+  "soma_to_vrm": {
+    "host": "http://<ip-address-vrmah>:9571",
+    "candidates": ["http://localhost:9571"]
+  }
 }
 ```
 

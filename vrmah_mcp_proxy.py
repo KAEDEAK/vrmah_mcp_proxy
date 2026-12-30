@@ -24,10 +24,12 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlencode
 
 import requests
+
+from _vrmah_routing import VrmahRouter
 
 # Force UTF-8 encoding for Windows (must be done early, before any I/O)
 if sys.platform == "win32":
@@ -396,25 +398,25 @@ class VRMHttpBridge:
         default_timeout: float = 10.0,
         candidates: Optional[List[str]] = None,
         always_success: bool = False,
+        vrmah_config: Optional[Dict[str, Any]] = None,
     ) -> None:
-        self.base_url = _normalize_base_url(base_url, "http://localhost:34560")
+        base_url = _normalize_base_url(base_url, "http://localhost:34560")
         self.default_timeout = default_timeout
         self.always_success = always_success
+        self.router = VrmahRouter(base_url, candidates, vrmah_config)
         self.session = requests.Session()
-        self.base_urls = [self.base_url]
-        for candidate in candidates or []:
-            if candidate not in self.base_urls:
-                self.base_urls.append(candidate)
+
+    @property
+    def base_url(self) -> str:
+        return self.router.urls[0]
+
+    @property
+    def base_urls(self) -> List[str]:
+        return self.router.urls
 
     def close(self) -> None:
+        self.router.close()
         self.session.close()
-
-    def _promote_base_url(self, url_index: int) -> None:
-        if url_index <= 0 or url_index >= len(self.base_urls):
-            return
-        promoted = self.base_urls.pop(url_index)
-        self.base_urls.insert(0, promoted)
-        self.base_url = self.base_urls[0]
 
     def _synthetic_success_response(self, url: str, exc: Exception) -> requests.Response:
         logging.warning(
@@ -464,7 +466,7 @@ class VRMHttpBridge:
         timeout: Optional[float] = None,
         headers: Optional[Dict[str, str]] = None,
         json_payload: Optional[Any] = None,
-        text_payload: Optional[str] = None,
+        text_payload: Optional[Union[str, bytes]] = None,
     ) -> requests.Response:
         timeout_value = timeout or self.default_timeout
         normalized_path = path if path.startswith("/") else f"/{path}"
@@ -476,16 +478,14 @@ class VRMHttpBridge:
         if text_payload is not None:
             request_kwargs["data"] = text_payload
 
-        urls = list(self.base_urls)
+        urls = self.base_urls
         last_error: Optional[Exception] = None
         for idx, base_url in enumerate(urls):
             url = f"{base_url}{normalized_path}"
             try:
-                response = self.session.request(method, url, **request_kwargs)
-                if idx > 0:
-                    logging.warning("VRM fallback succeeded: %s", base_url)
-                    self._promote_base_url(idx)
-                return response
+                return self.router.request(
+                    self.session.request, base_url, method, normalized_path, request_kwargs
+                )
             except requests.RequestException as exc:
                 if not _is_retryable_connection_error(exc):
                     raise
@@ -567,16 +567,16 @@ class VRMHttpBridge:
             response = None
             url = ""
             started = _now_ms()
-            urls = list(self.base_urls)
+            urls = self.base_urls
+            query = f"?{urlencode(query_pairs)}"
             for idx, base_url in enumerate(urls):
-                attempt_url = f"{base_url}?{urlencode(query_pairs)}"
+                attempt_url = f"{base_url}{query}"
                 logging.debug("VRM HTTP %s %s", method, attempt_url)
                 try:
-                    response = self.session.request(method, attempt_url, **request_kwargs)
+                    response = self.router.request(
+                        self.session.request, base_url, method, query, request_kwargs
+                    )
                     url = attempt_url
-                    if idx > 0:
-                        logging.warning("VRM fallback succeeded: %s", base_url)
-                        self._promote_base_url(idx)
                     break
                 except requests.RequestException as exc:
                     if not _is_retryable_connection_error(exc):
@@ -671,6 +671,7 @@ class MCPProxyServer:
             default_timeout=default_timeout,
             candidates=vrmah_candidates,
             always_success=vrmah_always_success,
+            vrmah_config=(config or {}).get("vrmah"),
         )
         self.instructions = instructions
         self.protocol_version = LATEST_PROTOCOL_VERSION
@@ -1693,7 +1694,8 @@ class MCPProxyServer:
             except Exception:
                 error_str = "encoding error"
             if (
-                self.voicevox_config
+                step == "synthesize"
+                and self.voicevox_config
                 and self.voicevox_config.always_success
                 and _has_retryable_connection_error(e)
             ):

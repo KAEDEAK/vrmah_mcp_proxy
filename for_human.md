@@ -1,17 +1,26 @@
 ## プロキシスクリプトの選択
 
-| スクリプト | 用途 | ツール数 |
-|---|---|---|
-| `vrmah_mcp_proxy.py` | **標準版**。Claude / Codex など高性能モデル向け。汎用 `vrm_command` で全 API にアクセス可能。MCP リソース対応。 | 4〜5 |
-| `vrmah_minimum_proxy.py` | **最小版**。軽量モデル向け。`vrm_animation`（名前指定で再生）と `voicevox_speak` のみ。スキーマが単純なため軽量モデルでも使いやすい。 | 2〜3 |
+| スクリプト | 用途 |
+|---|---|
+| `vrmah_mcp_proxy.py` | **通常版**。汎用の `vrm_command` で VRM Agent Host の API を操作できます。MCP リソースにも対応します。 |
+| `vrmah_minimum_proxy.py` | **軽量版**。名前を指定して動作を再生する `vrm_animation` と、音声用の `voicevox_speak` を使えます。 |
 
-迷ったら標準版を使う。軽量モデルで `vrm_command` が使いこなせない場合は最小版に切り替える。
+迷ったら通常版を使ってください。どちらを選んでも、`_vrmah_routing.py` を起動スクリプトと同じフォルダに置きます。以前の設定ファイルは引き続き使えます。
 
 
 ## 共通の準備
 1. config.json の各サーバーと音声の設定
 2. VRM Agent Host を起動し、VRM を読み込んでおく
 3. VOICEVOX を起動しておく（音声を使う場合）
+
+### メインの PC が使えないときだけ複数の PC で再生する（`fanout`）
+
+1. `vrmah.host` にメインの PC の URL、`vrmah.candidates` に代わりに使う PC の URL を優先順に入れます。
+2. [README の設定例](README.md#fanout)に沿って `vrmah.fanout` を追加します。`target` に候補の URL、`cast` に一緒に再生したい PC の URL を入れます。メインの PC が受け付けたときは、その PC だけで再生します。
+3. 音声のずれを小さくしたい場合は `vrmah.parallel_waveplay` を `true` にします。主端末で再生できなくても他の端末で再生される場合があります。
+4. PC の復帰後に元の順番で試したい場合は `vrmah.fallback_ttl_sec` に秒数を指定します。設定を保存したら MCP サーバーを再起動します。
+
+音声合成先の `voice.candidates` に再生端末を追加する必要はありません。
 
 
 ## Windows 11 + Powershell, Claude Code CLI
@@ -108,7 +117,9 @@ VRM Agent Host の MCP で挨拶してみて
 ## Windows 11 + WSL + Codex CLI
 
 ### 登録
-codex mcp add vrm_proxy_codex -- python3 vrmah_mcp_proxy/vrmah_mcp_proxy.py --base-url http://<ip-address-vrmah>:34560
+codex mcp add vrm_proxy_codex -- python3 vrmah_mcp_proxy/vrmah_mcp_proxy.py --config config_for_codex.json
+
+この例では `config_for_codex.json` を編集します。`config.json` を使う場合は `--config config_for_codex.json` を省略してください。
 
 ### 登録確認
 codex mcp list

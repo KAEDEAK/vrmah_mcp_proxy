@@ -20,6 +20,7 @@ Codex CLI から利用できるようにするための設定手順です。
 - Python 3.x がインストールされていること
 - `python3` または `python` または `py` コマンドが利用可能であること
 - requests ライブラリがインストールされていること (`pip install requests`)
+- `_vrmah_routing.py` が起動スクリプトと同じディレクトリにあること（追加配信を使わない場合も必須）
 - VRM Agent Host サーバーが稼働していること
 - Codex CLI がインストールされていること（`codex mcp` が使えるバージョン）
 - (オプション) VOICEVOX がインストール・稼働していること
@@ -36,6 +37,8 @@ Codex CLI から利用できるようにするための設定手順です。
   "vrmah": {
     "host": "http://<ip-address-vrmah>:34560",
     "candidates": ["http://<ip-address-vrmah-candidate>:34560"],
+    "fanout": [],
+    "parallel_waveplay": false,
     "always_success": false
   },
   "voice": {
@@ -54,6 +57,9 @@ Codex CLI から利用できるようにするための設定手順です。
 - `version`: 設定ファイルのバージョン（現在 `2.0`）
 - `vrmah.host`: VRM Agent Host のプライマリ URL
 - `vrmah.candidates`: フォールバック先の URL リスト（オプション）。プライマリに接続できない場合、リスト順に試行する。成功した候補はプライマリに昇格する
+- `vrmah.fanout` は候補ごとに追加の送信先を指定する配列です。`target` は `vrmah.candidates` にある URL、`cast` は追加先の URL の配列です。空の配列なら追加配信しません。
+- `vrmah.parallel_waveplay` を `true` にすると、事前確認に成功した候補と追加先に同じ音声を並列送信します。省略時は主送信の成功後に追加配信します。
+- `vrmah.fallback_ttl_sec` には元の候補順を再試行するまでの秒数、`vrmah.connect_timeout_sec` には接続待ちの上限秒数を指定できます。設定例は README.md の「フォールバック成功時の追加配信」を参照してください。
 - `vrmah.always_success`: `true` の場合、全候補への接続不能・タイムアウトをツール成功として返す
 - `voice.type`: 現在は `voicebox` のみ対応
 - `voice.server`: VOICEVOX サーバーのプライマリ URL
